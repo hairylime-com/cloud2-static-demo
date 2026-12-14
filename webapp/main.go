@@ -1,5 +1,5 @@
 // Disposable stateless HTTP application for Hairylime Cloud 2.0.
-// Its only runtime dependency is a Unix listener exposed by the platform.
+// The platform supplies PORT; retain the legacy Unix listener for the first pilot.
 package main
 
 import (
@@ -14,18 +14,24 @@ import (
 )
 
 func main() {
-	const socket = "/run/app/http.sock"
-	if err := os.Remove(socket); err != nil && !os.IsNotExist(err) {
-		log.Fatal(err)
+	var l net.Listener
+	var err error
+	if port := os.Getenv("PORT"); port != "" {
+		l, err = net.Listen("tcp", "127.0.0.1:"+port)
+	} else {
+		const socket = "/run/app/http.sock"
+		if err := os.Remove(socket); err != nil && !os.IsNotExist(err) {
+			log.Fatal(err)
+		}
+		l, err = net.Listen("unix", socket)
+		if err == nil {
+			err = os.Chmod(socket, 0600)
+		}
 	}
-	l, err := net.Listen("unix", socket)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer l.Close()
-	if err := os.Chmod(socket, 0600); err != nil {
-		log.Fatal(err)
-	}
 	var visits atomic.Uint64
 	started := time.Now().UTC()
 	mux := http.NewServeMux()

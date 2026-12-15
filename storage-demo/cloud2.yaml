@@ -1,0 +1,15 @@
+version: 1
+application:
+  name: storage-demo
+  type: web
+  runtime: go
+  port: 8080
+  healthcheck: /healthz
+resources:
+  memory: 128Mi
+  cpu: 250m
+storage:
+  size: 128Mi
+  mount: /data
+ingress:
+  visibility: public

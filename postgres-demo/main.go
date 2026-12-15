@@ -18,11 +18,11 @@ func main() {
 		log.Fatal("Select a managed PostgreSQL database")
 	}
 	db, err := sql.Open("postgres", "connect_timeout=3")
-	if err != nil { log.Fatal("Database configuration unavailable") }
+	if err != nil { log.Fatalf("Database configuration unavailable: %v",err) }
 	defer db.Close()
 	db.SetMaxOpenConns(4)
 	db.SetMaxIdleConns(2)
-	if _,err=db.Exec("CREATE TABLE IF NOT EXISTS demo_counter (id integer PRIMARY KEY CHECK(id=1), visits bigint NOT NULL); INSERT INTO demo_counter VALUES (1,0) ON CONFLICT (id) DO NOTHING");err!=nil{log.Fatal("Database initialisation failed")}
+	if _,err=db.Exec("CREATE TABLE IF NOT EXISTS demo_counter (id integer PRIMARY KEY CHECK(id=1), visits bigint NOT NULL); INSERT INTO demo_counter VALUES (1,0) ON CONFLICT (id) DO NOTHING");err!=nil{log.Fatalf("Database initialisation failed: %v",err)}
 	mux:=http.NewServeMux()
 	mux.HandleFunc("GET /healthz",func(w http.ResponseWriter,r *http.Request){if db.PingContext(r.Context())!=nil{http.Error(w,"Database unavailable",503);return};fmt.Fprint(w,"ok")})
 	mux.HandleFunc("GET /api/status",func(w http.ResponseWriter,r *http.Request){var visits int64;if db.QueryRowContext(r.Context(),"SELECT visits FROM demo_counter WHERE id=1").Scan(&visits)!=nil{http.Error(w,"Database unavailable",503);return};w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store");_ = json.NewEncoder(w).Encode(map[string]any{"database":"PostgreSQL","visits":visits})})

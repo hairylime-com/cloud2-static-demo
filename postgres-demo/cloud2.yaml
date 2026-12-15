@@ -1,0 +1,15 @@
+version: 1
+application:
+  name: postgres-demo
+  type: web
+  runtime: go
+  port: 8080
+  healthcheck: /healthz
+resources:
+  memory: 128Mi
+  cpu: 250m
+database:
+  engine: postgres
+  provision: true
+ingress:
+  visibility: public

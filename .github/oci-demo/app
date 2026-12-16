@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node /opt/cloud2/server.js

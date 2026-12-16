@@ -1,0 +1,72 @@
+name: Cloud2 delivery acceptance
+on:
+  push:
+    tags: ['c28-demo-*']
+  release:
+    types: [published]
+permissions:
+  contents: read
+concurrency:
+  group: cloud2-demo-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  image:
+    if: startsWith(github.ref, 'refs/tags/c28-demo-')
+    runs-on:
+      group: hairylime-product-ci
+      labels: [mercury-ci-concurrent]
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and verify disposable Node application
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          base=docker.io/library/node:22-bookworm-slim@sha256:7d44e1134e45410e9d513b5b0ca605e0d5b2140eee40fcf77e85f3dded87e4ce
+          tag="localhost/cloud2-oci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-demo:latest"
+          name="c28-demo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          stage=$(mktemp -d)
+          out="$RUNNER_TEMP/$name"
+          trap 'podman rm -f "$name" >/dev/null 2>&1 || true; podman image rm "$tag" >/dev/null 2>&1 || true; rm -rf "$stage"' EXIT
+          mkdir -m 700 "$out"
+          podman image exists "$base" || podman pull --quiet "$base"
+          cp -a .github/oci-demo/. "$stage/"
+          chmod 755 "$stage/app"
+          printf '%s\n' "$GITHUB_SHA" > "$stage/revision"
+          podman --runtime /usr/bin/crun build --network=none --pull=never --layers=false --format=docker --build-arg "BASE=$base" --tag "$tag" --file "$stage/Dockerfile" "$stage"
+          podman --runtime /usr/bin/crun run -d --name "$name" --pull=never --network=none --read-only --image-volume=ignore --cgroups=disabled --cap-drop=ALL --security-opt=no-new-privileges -e PORT=8080 "$tag"
+          for i in $(seq 1 20); do
+            if podman exec "$name" node -e 'fetch("http://127.0.0.1:8080/healthz").then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))'; then break; fi
+            sleep 1
+          done
+          podman exec "$name" node -e 'fetch("http://127.0.0.1:8080/").then(r=>r.text()).then(t=>{if(!/^[a-f0-9]{40}$/.test(t))process.exit(1)}).catch(()=>process.exit(1))'
+          podman rm -f "$name" >/dev/null
+          podman save --format docker-archive -o "$stage/images.tar" "$tag"
+          gzip -1 -c "$stage/images.tar" > "$out/images.tar.gz"
+          python3 - "$out" "$tag" "$base" <<'PY'
+          import hashlib,json,os,pathlib,subprocess,sys,tarfile
+          p=pathlib.Path(sys.argv[1])
+          with tarfile.open(p/'images.tar.gz','r:gz') as t:
+              manifest=json.load(t.extractfile('manifest.json'))
+              assert len(manifest)==1 and manifest[0]['RepoTags']==[sys.argv[2]]
+              raw=t.extractfile(manifest[0]['Config']).read()
+              config=json.loads(raw)
+              assert config['config']['Entrypoint']==['/cloud2-app'] and not config['config'].get('Volumes')
+          with (p/'images.tar.gz').open('rb') as f:
+              digest=hashlib.file_digest(f,'sha256').hexdigest()
+          (p/'catalogue.json').write_text(json.dumps([dict(name='demo',runtime='node',image='sha256:'+hashlib.sha256(raw).hexdigest(),revision=os.environ['GITHUB_SHA'],run=os.environ['GITHUB_RUN_ID'],archiveHash=digest,baseDigest=sys.argv[3].split('@')[1],ref=os.environ['GITHUB_REF'],event=os.environ['GITHUB_EVENT_NAME'])]))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cloud2-oci-${{ github.sha }}
+          path: ${{ runner.temp }}/c28-demo-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+      - name: Clean fixture archive
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/c28-demo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

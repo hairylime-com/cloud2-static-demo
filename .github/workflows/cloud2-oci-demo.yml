@@ -12,9 +12,7 @@ concurrency:
 jobs:
   image:
     if: startsWith(github.ref, 'refs/tags/c28-demo-')
-    runs-on:
-      group: hairylime-product-ci
-      labels: [mercury-ci-concurrent]
+    runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -24,28 +22,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(podman info --format '{{.Host.Security.Rootless}}')" = true
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           base=docker.io/library/node:22-bookworm-slim@sha256:7d44e1134e45410e9d513b5b0ca605e0d5b2140eee40fcf77e85f3dded87e4ce
           tag="localhost/cloud2-oci-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-demo:latest"
           name="c28-demo-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           stage=$(mktemp -d)
           out="$RUNNER_TEMP/$name"
-          trap 'podman rm -f "$name" >/dev/null 2>&1 || true; podman image rm "$tag" >/dev/null 2>&1 || true; rm -rf "$stage"' EXIT
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker image rm "$tag" >/dev/null 2>&1 || true; rm -rf "$stage"' EXIT
           mkdir -m 700 "$out"
-          podman image exists "$base" || podman pull --quiet "$base"
+          docker image inspect "$base" >/dev/null 2>&1 || docker pull --quiet "$base"
           cp -a .github/oci-demo/. "$stage/"
           chmod 755 "$stage/app"
           printf '%s\n' "$GITHUB_SHA" > "$stage/revision"
-          podman --runtime /usr/bin/crun build --network=none --pull=never --layers=false --format=docker --build-arg "BASE=$base" --tag "$tag" --file "$stage/Dockerfile" "$stage"
-          podman --runtime /usr/bin/crun run -d --name "$name" --pull=never --network=none --read-only --image-volume=ignore --cgroups=disabled --cap-drop=ALL --security-opt=no-new-privileges -e PORT=8080 "$tag"
+          docker build --platform linux/amd64 --network=none --pull=false --build-arg "BASE=$base" --tag "$tag" --file "$stage/Dockerfile" "$stage"
+          docker run -d --name "$name" --pull=never --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges -e PORT=8080 "$tag"
           for i in $(seq 1 20); do
-            if podman exec "$name" node -e 'fetch("http://127.0.0.1:8080/healthz").then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))'; then break; fi
+            if docker exec "$name" node -e 'fetch("http://127.0.0.1:8080/healthz").then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))'; then break; fi
             sleep 1
           done
-          podman exec "$name" node -e 'fetch("http://127.0.0.1:8080/").then(r=>r.text()).then(t=>{if(!/^[a-f0-9]{40}$/.test(t))process.exit(1)}).catch(()=>process.exit(1))'
-          podman rm -f "$name" >/dev/null
-          podman save --format docker-archive -o "$stage/images.tar" "$tag"
+          docker exec "$name" node -e 'fetch("http://127.0.0.1:8080/").then(r=>r.text()).then(t=>{if(!/^[a-f0-9]{40}$/.test(t))process.exit(1)}).catch(()=>process.exit(1))'
+          docker rm -f "$name" >/dev/null
+          docker image save -o "$stage/images.tar" "$tag"
           gzip -1 -c "$stage/images.tar" > "$out/images.tar.gz"
           python3 - "$out" "$tag" "$base" <<'PY'
           import hashlib,json,os,pathlib,subprocess,sys,tarfile

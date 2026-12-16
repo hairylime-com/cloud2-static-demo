@@ -1,5 +1,5 @@
 // Database-backed acceptance fixture for Hairylime Cloud 2.0.
-// CLOUD2-28: automatic source deployment acceptance; no database changes.
+// CLOUD2-28: second automatic source deployment acceptance; no database changes.
 package main
 
 import (

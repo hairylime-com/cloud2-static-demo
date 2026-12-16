@@ -1,3 +1,4 @@
+// Matching-tag automatic activation acceptance v3.
 // Distinct published-release acceptance revision.
 const http = require('node:http');
 const revision = require('node:fs').readFileSync('/opt/cloud2/revision','utf8').trim();
